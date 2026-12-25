@@ -1,0 +1,18 @@
+# Скомпилированные бинарники и объектные файлы
+*.exe
+*.obj
+*.o
+*.pdb
+*.ilk
+sqlite3.c
+sqlite3.h
+Programs/*
+imgui/*
+Additionals/*
+
+# Состояние раскладки ImGui
+imgui.ini
+
+# Настройки VS Code (кроме задач сборки, если нужно)
+.vscode/*
+!.vscode/tasks.json
