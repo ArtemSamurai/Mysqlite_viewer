@@ -15,4 +15,3 @@ imgui.ini
 
 # Настройки VS Code (кроме задач сборки, если нужно)
 .vscode/*
-.vscode/tasks.json
