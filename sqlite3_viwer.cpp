@@ -21,6 +21,8 @@ static IDXGISwapChain*          g_pSwapChain = nullptr;
 static ID3D11RenderTargetView*  g_mainRenderTargetView = nullptr;
 
 // Объявления функций
+vector<string> table_names();
+vector<string> get_column_name(string table_names);
 bool CreateDeviceD3D(HWND hWnd);
 void CleanupDeviceD3D();
 void CreateRenderTarget();
@@ -72,7 +74,8 @@ void send_execute(bool& is_open) {
     static string execute_to_db;
     static string res = "";
     static char result_buf[512] = "";
-    static std::string sql_query;
+    static std::string sql_query = "";
+    static std::string preview_sql_query = "";
     static std::vector<std::string> items = { "SELECT", "INSERT", "UPDATE", "DELETE", "ELSE" };
     static int current_idx = 0;
     static float query_box_h = 80.0f;
@@ -96,6 +99,8 @@ void send_execute(bool& is_open) {
             ImGui::EndCombo();
         }
         ImGui::InputTextMultiline("Запрос(Без спец слова)", &sql_query, ImVec2(box_w, query_box_h), flags_inp); // 22.11.26 - Сделать функцию которая как раз и будет обрабатывать запрос
+        preview_sql_query = (items[current_idx] == "ELSE" ?  "" : items[current_idx] + " ") + sql_query;
+        ImGui::InputTextMultiline("##Как выглядит запрос", &preview_sql_query, ImVec2(box_w, query_box_h), flags);
         if(Button("Отправить", ImVec2(100, 20))) {
             execute_to_db = (items[current_idx] == "ELSE" ? "" : items[current_idx]) + " " + string(sql_query); // 06.12.26 - разобраться почему не отпрвляется запрос от гемини PRAGMA foreign_keys = ON;
             vector<string> out = db_execute(execute_to_db);
@@ -105,7 +110,7 @@ void send_execute(bool& is_open) {
         }
         ImGui::InputText("Результат", result_buf, IM_ARRAYSIZE(result_buf), flags);
     }
-    End();
+    ImGui::End();
 }
 int db_size(sqlite3* DB) {
     sqlite3_stmt* stmt;
@@ -366,7 +371,7 @@ int main(int, char**)
                     message[0] = '\0';
                 }
             }
-            End();
+            ImGui::End();
             //if(show_demo) { ShowDemoWindow(); }
         }
 
