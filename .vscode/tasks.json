@@ -19,7 +19,7 @@
                 "-ld3dcompiler",
                 "-ldwmapi",
                 "-o",
-                "${fileDirname}/${fileBasenameNoExtension}.exe"
+                "sqlite3_viwer.exe"
             ],
             "options": {
                 "cwd": "${workspaceFolder}"
