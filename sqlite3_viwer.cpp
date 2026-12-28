@@ -1,10 +1,7 @@
 #include <iostream>
 #include <vector>
-#include <sstream>
-#include <algorithm>
 #include <windows.h>
 #include <d3d11.h>
-#include <thread>
 #include "sqlite3.h"
 #include "imgui/imgui.h"
 #include "imgui/backends/imgui_impl_win32.h"
@@ -29,12 +26,48 @@ void CreateRenderTarget();
 void CleanupRenderTarget();
 LRESULT WINAPI WndProc(HWND hWnd, UINT msg, WPARAM wParam, LPARAM lParam);
 
-void TextCentered(const char* text, ImVec4 color = ImVec4(1, 1, 1, 1)) {
-    float textWidth = ImGui::CalcTextSize(text).x;
-    float posX = (ImGui::GetWindowSize().x - textWidth) * 0.5f;
-    ImGui::SetCursorPosX(posX);
-    ImGui::TextColored(color, text);
-}
+class Database {
+    private:
+        sqlite3* dcb = nullptr;
+    public:
+        void sqlite_create_db(const char* db_name) {
+            std::cout << db_name << '\n';
+            int rc = sqlite3_open(db_name, &dcb);
+            
+                
+            if (rc != SQLITE_OK) {
+                std::cerr << "Ошибка подключения к БД: " << sqlite3_errmsg(dcb) << std::endl;
+                sqlite3_close(dcb);
+            }
+        }
+        vector<string> db_execute(const string& sql) { // 05.10.26 - Подключил sqlite3 к проекту для создания своего sqlite3 viewer'а
+            sqlite3_stmt* stmt;
+            string result = "";
+            vector<string> res = {};
+            if (sqlite3_prepare_v2(dcb, sql.c_str(), -1, &stmt, nullptr) == SQLITE_OK) {
+                // Если строка найдена (в вашем случае вернется 23)
+                while (sqlite3_step(stmt) == SQLITE_ROW) {
+                    const unsigned char* rawText = sqlite3_column_text(stmt, 0);
+                    if(rawText != nullptr) {
+                        result = reinterpret_cast<const char*>(rawText);
+                        res.push_back(result);
+                    }
+                }
+            } else {
+                return {sqlite3_errmsg(dcb)};
+            }
+            sqlite3_finalize(stmt);
+            sqlite3_close(dcb);
+            return res;
+        }
+};
+
+// void TextCentered(const char* text, ImVec4 color = ImVec4(1, 1, 1, 1)) {
+//     float textWidth = ImGui::CalcTextSize(text).x;
+//     float posX = (ImGui::GetWindowSize().x - textWidth) * 0.5f;
+//     ImGui::SetCursorPosX(posX);
+//     ImGui::TextColored(color, text);
+// }
 static std::string escape_ident(const std::string& ident) {
     std::string out;
     out.reserve(ident.size());
@@ -279,7 +312,7 @@ void db_output(ImGuiTableFlags flags, const std::vector<std::string>& table_name
 
 int main(int, char**)
 {   
-    
+    setvbuf(stdout, nullptr, _IONBF, 0);
     SetConsoleOutputCP(65001);
     SetConsoleCP(65001);
     // 1. Создание окна Win32
@@ -340,7 +373,7 @@ int main(int, char**)
         ImGui_ImplWin32_NewFrame();
         ImGui::NewFrame();
         // --- ВАШ GUI КОД ЗДЕСЬ ---
-        {   
+        {   Database data;
             static char message[128] = "";
             static vector<string> table_name = {};
             static vector<string> column_names = {};
@@ -365,6 +398,7 @@ int main(int, char**)
                 if (ImGui::InputText("Открыть/создать бд", message, IM_ARRAYSIZE(message), ImGuiInputTextFlags_EnterReturnsTrue))
                 {
                     // Этот блок выполнится ТОЛЬКО при нажатии на Enter
+                    data.sqlite_create_db(message);
                     sqlite_create_db(message);
                     
                     // Опционально: очищаем буфер после отправки, чтобы поле снова стало пустым

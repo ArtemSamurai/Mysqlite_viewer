@@ -4,7 +4,7 @@
         {
             "type": "shell",
             "label": "C/C++: Build ImGui DX11",
-            "command": "g++",
+            "command": "C:/mingw/mingw64/bin/g++.exe",
             "args": [
                 "-g",
                 "${file}",
