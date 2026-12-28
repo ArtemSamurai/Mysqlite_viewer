@@ -57,6 +57,7 @@ class Database {
             } else {
                 return {sqlite3_errmsg(dcb)};
             }
+            
             sqlite3_finalize(stmt);
             sqlite3_close(dcb);
             return res;
