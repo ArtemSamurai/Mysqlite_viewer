@@ -47,6 +47,7 @@ class Database {
             if (sqlite3_prepare_v2(dcb, sql.c_str(), -1, &stmt, nullptr) == SQLITE_OK) {
                 // Если строка найдена (в вашем случае вернется 23)
                 while (sqlite3_step(stmt) == SQLITE_ROW) {
+                    
                     const unsigned char* rawText = sqlite3_column_text(stmt, 0);
                     if(rawText != nullptr) {
                         result = reinterpret_cast<const char*>(rawText);
