@@ -30,18 +30,33 @@ class Database {
     private:
         sqlite3* dcb = nullptr;
     public:
+        Database() = default;
+        ~Database() { 
+            db_close();
+        }
+        Database(const Database&) = delete;
+        Database& operator=(const Database&) = delete;
+        void db_close() {
+            if(dcb != nullptr) {
+                sqlite3_close(dcb);
+                dcb = nullptr;
+            }
+        }
+        bool is_open() const { return dcb != nullptr; }
         void sqlite_create_db(const char* db_name) {
             std::cout << db_name << '\n';
+            if(!db_name || db_name[0] == '\0') { return; }
+            db_close();
             int rc = sqlite3_open(db_name, &dcb);
-            
                 
             if (rc != SQLITE_OK) {
                 std::cerr << "Ошибка подключения к БД: " << sqlite3_errmsg(dcb) << std::endl;
-                sqlite3_close(dcb);
+                db_close();
             }
         }
         vector<string> db_execute(const string& sql) { // 05.10.26 - Подключил sqlite3 к проекту для создания своего sqlite3 viewer'а
-            sqlite3_stmt* stmt;
+            if(!dcb) { return {}; }
+            sqlite3_stmt* stmt = nullptr;
             string result = "";
             vector<string> res = {};
             if (sqlite3_prepare_v2(dcb, sql.c_str(), -1, &stmt, nullptr) == SQLITE_OK) {
@@ -59,7 +74,6 @@ class Database {
             }
             
             sqlite3_finalize(stmt);
-            sqlite3_close(dcb);
             return res;
         }
 };
@@ -311,7 +325,6 @@ void db_output(ImGuiTableFlags flags, const std::vector<std::string>& table_name
         ImGui::EndTable();
     } // Да, не без помощи иишки но сделал 26.10.26 - предложено. 29.10.26 - сделано
 }
-
 int main(int, char**)
 {   
     setvbuf(stdout, nullptr, _IONBF, 0);
@@ -354,6 +367,7 @@ int main(int, char**)
     ImVec4 clear_color = ImVec4(0.45f, 0.55f, 0.60f, 1.00f);
 
     // 5. Главный цикл приложения
+    Database data;
     bool done = false;
     while (!done)
     {
@@ -375,7 +389,7 @@ int main(int, char**)
         ImGui_ImplWin32_NewFrame();
         ImGui::NewFrame();
         // --- ВАШ GUI КОД ЗДЕСЬ ---
-        {   Database data;
+        {
             static char message[128] = "";
             static vector<string> table_name = {};
             static vector<string> column_names = {};
@@ -385,7 +399,10 @@ int main(int, char**)
             if(db != nullptr) {
                 table_name = table_names();
                 
-                if(Button("Сбросить указатель на бд", ImVec2(220, 20))){ db = nullptr; } // SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'; сделать так же но с этой командой 07.10.26. 09.10.26 - Сделано! 
+                if(Button("Сбросить указатель на бд", ImVec2(220, 20))){
+                    data.db_close();
+                    db = nullptr; 
+                } // SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'; сделать так же но с этой командой 07.10.26. 09.10.26 - Сделано! 
                 ImGui::SameLine();
                 // Объявляем переменную для хранения состояния чекбокса
                 static bool myCheckboxState = false; 
@@ -401,6 +418,7 @@ int main(int, char**)
                 {
                     // Этот блок выполнится ТОЛЬКО при нажатии на Enter
                     data.sqlite_create_db(message);
+                    std::cout << data.is_open();
                     sqlite_create_db(message);
                     
                     // Опционально: очищаем буфер после отправки, чтобы поле снова стало пустым
