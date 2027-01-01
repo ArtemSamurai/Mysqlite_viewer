@@ -10,7 +10,6 @@
 using namespace std;
 using namespace ImGui;
 // Данные DirectX 11
-sqlite3* db = nullptr;
 bool is_op = false;
 static ID3D11Device*            g_pd3dDevice = nullptr;
 static ID3D11DeviceContext*     g_pd3dDeviceContext = nullptr;
@@ -26,14 +25,63 @@ void CreateRenderTarget();
 void CleanupRenderTarget();
 LRESULT WINAPI WndProc(HWND hWnd, UINT msg, WPARAM wParam, LPARAM lParam);
 
+static void TextCenteredInColumn(const char* text) {
+    const float avail = ImGui::GetContentRegionAvail().x;
+    const float text_w = ImGui::CalcTextSize(text).x;
+    if (avail > text_w) {
+        ImGui::SetCursorPosX(ImGui::GetCursorPosX() + (avail - text_w) * 0.5f);
+    }
+    ImGui::TextUnformatted(text);
+}
+static std::string escape_ident(const std::string& ident) {
+    std::string out;
+    out.reserve(ident.size());
+    for (char c : ident) {
+        if (c == '"') {
+            out += "\"\"";
+        } else {
+            out += c;
+        }
+    }
+    return out;
+}
+void create_w(std::string& c_n, std::vector<std::string>& data) {
+    if (data.empty()) {
+        if (ImGui::Begin("Nothing", &is_op)) { ImGui::TextUnformatted("Nothing"); }
+        ImGui::End();
+        return;
+    }
+    const ImGuiTableFlags tflags =
+        ImGuiTableFlags_BordersInnerH |
+        ImGuiTableFlags_BordersOuter |
+        ImGuiTableFlags_RowBg |
+        ImGuiTableFlags_ScrollY;
+
+    ImGui::SetNextWindowSize(ImVec2(360, 400), ImGuiCond_FirstUseEver);
+    if (ImGui::Begin(c_n.c_str(), &is_op)) {
+
+        if (ImGui::BeginTable("##data_table", 1, ImGuiTableFlags_Borders | ImGuiTableFlags_RowBg | ImGuiTableFlags_ScrollY)) {
+            ImGui::TableSetupColumn(c_n.c_str());
+            ImGui::TableHeadersRow();
+            
+            ImGui::TableNextRow();
+            for(auto item : data) {
+                ImGui::TableSetColumnIndex(0);
+                TextCenteredInColumn(item.c_str());
+                ImGui::Separator();
+            }
+
+            ImGui::EndTable();
+        } // 22.12.26 - по сути сделал но хочется сделать чтобы оно вертикально выводилось(сделал за 20.12.26)
+    }
+    ImGui::End();
+}
 class Database {
     private:
         sqlite3* dcb = nullptr;
     public:
         Database() = default;
-        ~Database() { 
-            db_close();
-        }
+        ~Database() { db_close(); }
         Database(const Database&) = delete;
         Database& operator=(const Database&) = delete;
         void db_close() {
@@ -76,255 +124,171 @@ class Database {
             sqlite3_finalize(stmt);
             return res;
         }
+        void send_execute(bool& is_open) {
+            ImGuiTableFlags flags = ImGuiWindowFlags_AlwaysAutoResize | ImGuiInputTextFlags_ReadOnly;
+            ImGuiInputTextFlags flags_inp = ImGuiInputTextFlags_None | ImGuiInputTextFlags_EnterReturnsTrue;
+            if(!is_open) return;
+            static string execute_to_db = "";
+            static string res = "";
+            static char result_buf[512] = "";
+            static std::string sql_query = "";
+            static std::string preview_sql_query = "";
+            static std::vector<std::string> items = { "SELECT", "INSERT", "UPDATE", "DELETE", "ELSE" };
+            static int current_idx = 0;
+            static float query_box_h = 80.0f;
+            float box_w = ImGui::GetContentRegionAvail().x;
+            if(ImGui::Begin("Запрос в базу", &is_open)) {
+                const char* combo_preview_value = items[current_idx].c_str();
+            
+                if (ImGui::BeginCombo("Выберите тип запроса", combo_preview_value))
+                {
+                    for (int n = 0; n < items.size(); n++)
+                    {
+                        const bool is_selected = (current_idx == n);
+                        if (ImGui::Selectable(items[n].c_str(), is_selected))
+                        {
+                            current_idx = n;
+                        }
+                        if (is_selected)
+                    
+                            ImGui::SetItemDefaultFocus();
+                    }
+                    ImGui::EndCombo();
+                }
+                ImGui::InputTextMultiline("Запрос(Без спец слова)", &sql_query, ImVec2(box_w, query_box_h), flags_inp); // 22.11.26 - Сделать функцию которая как раз и будет обрабатывать запрос
+                preview_sql_query = (items[current_idx] == "ELSE" ?  "" : items[current_idx] + " ") + sql_query;
+                ImGui::InputTextMultiline("##Как выглядит запрос", &preview_sql_query, ImVec2(box_w, query_box_h), flags);
+                if(Button("Отправить", ImVec2(100, 20))) {
+                    execute_to_db = (items[current_idx] == "ELSE" ? "" : items[current_idx]) + " " + string(sql_query); // 06.12.26 - разобраться почему не отпрвляется запрос от гемини PRAGMA foreign_keys = ON;
+                    vector<string> out = db_execute(execute_to_db);
+                    for(auto i : out) res += i + " ";
+                    snprintf(result_buf, sizeof(result_buf), "%s", res.c_str()); // 14.12.26 - Сделал вывод ВСЕХ найденых элементов, а не только первого попавшегося
+                    res = "";
+                }
+                ImGui::InputText("Результат", result_buf, IM_ARRAYSIZE(result_buf), flags);
+            }
+            ImGui::End();
+        }
+        int db_size() {
+            sqlite3_stmt* stmt = nullptr;
+                
+            const char* exec = "SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%';";
+                
+            if(sqlite3_prepare_v2(dcb, exec, -1, &stmt, nullptr) == SQLITE_OK) {
+                if(sqlite3_step(stmt) == SQLITE_ROW) {
+                    int ret = sqlite3_column_int(stmt, 0);
+                    sqlite3_finalize(stmt);
+                    return ret;
+                }
+                sqlite3_finalize(stmt);
+            }
+            return 0;
+        }
+        vector<string> table_names() {
+            vector<string> table_name;
+                
+            sqlite3_stmt* stmt = nullptr;
+                
+            const char* exec = "SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%';";
+                
+            if(sqlite3_prepare_v2(dcb, exec, -1, &stmt, nullptr) == SQLITE_OK) {
+                while(sqlite3_step(stmt) == SQLITE_ROW) {
+                    const unsigned char* text = sqlite3_column_text(stmt, 0);
+                    if(text != nullptr) {
+                        table_name.push_back(reinterpret_cast<const char*>(text));
+                    }
+                }
+                sqlite3_finalize(stmt);
+                return table_name;
+            }
+            return {};
+        } // Сделать создание таблиц 09.10.26
+        vector<string> get_column_name(string table_names) {
+            std::vector<std::string> column_names;
+            sqlite3_stmt* stmt = nullptr;
+            std::string query = "PRAGMA table_info(\"" + escape_ident(table_names) + "\");";
+            if(!table_names.empty() && db_size() > 0) {
+                if (sqlite3_prepare_v2(dcb, query.c_str(), -1, &stmt, nullptr) == SQLITE_OK) {
+                
+                    // Цикл идет по каждой колонке таблицы сверху вниз
+                    while (sqlite3_step(stmt) == SQLITE_ROW) {
+                        // В результате PRAGMA table_info:
+                        // индекс 1 — это всегда имя колонки (текст)
+                        const unsigned char* col_name = sqlite3_column_text(stmt, 1);
+                        if (col_name != nullptr) {
+                            // Превращаем в std::string и сохраняем в наш вектор
+                            column_names.push_back(reinterpret_cast<const char*>(col_name));
+                        }
+                    }
+                }
+                else {
+                    std::cerr << "Ошибка при получении колонок: " << sqlite3_errmsg(dcb) << std::endl;
+                }
+                // Освобождаем память стейтмента
+                sqlite3_finalize(stmt);
+            }
+            return column_names;
+        }
+        void db_output(ImGuiTableFlags flags, const std::vector<std::string>& table_names) {
+            if (table_names.empty()) {
+                return;
+            }
+        
+            // 1. Собираем данные для всех колонок заранее, чтобы знать их размеры
+            std::vector<std::vector<std::string>> all_columns_data;
+                static vector<string> t_n = {};
+                static vector<string> data = {};
+                static string selectable_name = "";
+                size_t max_rows = 0;
+            
+                for (const auto& table : table_names) {
+                    std::vector<std::string> column = get_column_name(table);
+                    if (column.size() > max_rows) {
+                        max_rows = column.size();
+                    }
+                    all_columns_data.push_back(std::move(column));
+                }
+            
+                // 2. Инициализируем таблицу в ImGui. 
+                // Количество колонок строго равно размеру table_names.size()
+                if (ImGui::BeginTable("db_output", static_cast<int>(table_names.size()), flags)) {
+                    
+                    // Настраиваем заголовки (названия таблиц)
+                    for (const auto& table : table_names) {
+                        ImGui::TableSetupColumn(table.c_str());
+                    }
+                    ImGui::TableHeadersRow();
+                
+                    // 3. Главный цикл по строкам (сверху вниз)
+                    for (size_t row = 0; row < max_rows; ++row) {
+                        ImGui::TableNextRow();
+                    
+                        for (size_t col = 0; col < all_columns_data.size(); ++col) {
+                            ImGui::TableSetColumnIndex(static_cast<int>(col));
+                        
+                            if (row < all_columns_data[col].size()) {
+                                const std::string& cell_text = all_columns_data[col][row];
+                            
+                                ImGui::PushID(static_cast<int>(row * all_columns_data.size() + col));
+                                if (ImGui::Selectable(cell_text.c_str(), false)) {
+                                    std::string sql = "SELECT \"" + escape_ident(all_columns_data[col][row]) +
+                              "\" FROM \"" + escape_ident(table_names[col]) + "\";";
+                                    selectable_name = all_columns_data[col][row];
+                                    data = db_execute(sql);
+                                    is_op = !is_op;
+                                } // 12.12.26 - Сделать возможнсть выбирать и смотреть что внутри колонки
+                                ImGui::PopID();
+                            } else {
+                                ImGui::TextUnformatted("");
+                            }
+                        }
+                    }
+                    if(is_op) create_w(selectable_name, data);
+                    ImGui::EndTable();
+                } // Да, не без помощи иишки но сделал 26.10.26 - предложено. 29.10.26 - сделано
+        }
 };
 
-// void TextCentered(const char* text, ImVec4 color = ImVec4(1, 1, 1, 1)) {
-//     float textWidth = ImGui::CalcTextSize(text).x;
-//     float posX = (ImGui::GetWindowSize().x - textWidth) * 0.5f;
-//     ImGui::SetCursorPosX(posX);
-//     ImGui::TextColored(color, text);
-// }
-static std::string escape_ident(const std::string& ident) {
-    std::string out;
-    out.reserve(ident.size());
-    for (char c : ident) {
-        if (c == '"') {
-            out += "\"\"";
-        } else {
-            out += c;
-        }
-    }
-    return out;
-}
-vector<string> db_execute(const string& sql) { // 05.10.26 - Подключил sqlite3 к проекту для создания своего sqlite3 viewer'а
-    sqlite3_stmt* stmt;
-    string result = "";
-    vector<string> res = {};
-    if (sqlite3_prepare_v2(db, sql.c_str(), -1, &stmt, nullptr) == SQLITE_OK) {
-        // Если строка найдена (в вашем случае вернется 23)
-        while (sqlite3_step(stmt) == SQLITE_ROW) {
-            const unsigned char* rawText = sqlite3_column_text(stmt, 0);
-            if(rawText != nullptr) {
-                result = reinterpret_cast<const char*>(rawText);
-                res.push_back(result);
-            }
-        }
-    } else {
-        return {sqlite3_errmsg(db)};
-    }
-    sqlite3_finalize(stmt);
-    sqlite3_close(db);
-    return res;
-}
-void send_execute(bool& is_open) {
-    ImGuiTableFlags flags = ImGuiWindowFlags_AlwaysAutoResize | ImGuiInputTextFlags_ReadOnly;
-    ImGuiInputTextFlags flags_inp = ImGuiInputTextFlags_None | ImGuiInputTextFlags_EnterReturnsTrue;
-    if(!is_open) return;
-    static string execute_to_db;
-    static string res = "";
-    static char result_buf[512] = "";
-    static std::string sql_query = "";
-    static std::string preview_sql_query = "";
-    static std::vector<std::string> items = { "SELECT", "INSERT", "UPDATE", "DELETE", "ELSE" };
-    static int current_idx = 0;
-    static float query_box_h = 80.0f;
-    float box_w = ImGui::GetContentRegionAvail().x;
-    if(ImGui::Begin("Запрос в базу", &is_open)) {
-        const char* combo_preview_value = items[current_idx].c_str();
-
-        if (ImGui::BeginCombo("Выберите тип запроса", combo_preview_value))
-        {
-            for (int n = 0; n < items.size(); n++)
-            {
-                const bool is_selected = (current_idx == n);
-                if (ImGui::Selectable(items[n].c_str(), is_selected))
-                {
-                    current_idx = n;
-                }
-                if (is_selected)
-
-                    ImGui::SetItemDefaultFocus();
-            }
-            ImGui::EndCombo();
-        }
-        ImGui::InputTextMultiline("Запрос(Без спец слова)", &sql_query, ImVec2(box_w, query_box_h), flags_inp); // 22.11.26 - Сделать функцию которая как раз и будет обрабатывать запрос
-        preview_sql_query = (items[current_idx] == "ELSE" ?  "" : items[current_idx] + " ") + sql_query;
-        ImGui::InputTextMultiline("##Как выглядит запрос", &preview_sql_query, ImVec2(box_w, query_box_h), flags);
-        if(Button("Отправить", ImVec2(100, 20))) {
-            execute_to_db = (items[current_idx] == "ELSE" ? "" : items[current_idx]) + " " + string(sql_query); // 06.12.26 - разобраться почему не отпрвляется запрос от гемини PRAGMA foreign_keys = ON;
-            vector<string> out = db_execute(execute_to_db);
-            for(auto i : out) res += i + " ";
-            snprintf(result_buf, sizeof(result_buf), "%s", res.c_str()); // 14.12.26 - Сделал вывод ВСЕХ найденых элементов, а не только первого попавшегося
-            res = "";
-        }
-        ImGui::InputText("Результат", result_buf, IM_ARRAYSIZE(result_buf), flags);
-    }
-    ImGui::End();
-}
-int db_size(sqlite3* DB) {
-    sqlite3_stmt* stmt;
-    
-    const char* exec = "SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%';";
-
-    if(sqlite3_prepare_v2(DB, exec, -1, &stmt, nullptr) == SQLITE_OK) {
-        if(sqlite3_step(stmt) == SQLITE_ROW) {
-            return sqlite3_column_int(stmt, 0);
-        }
-    }
-    return 0;
-}
-vector<string> table_names() {
-    vector<string> table_name;
-    
-    sqlite3_stmt* stmt;
-
-    const char* exec = "SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%';";
-
-    if(sqlite3_prepare_v2(db, exec, -1, &stmt, nullptr) == SQLITE_OK) {
-        while(sqlite3_step(stmt) == SQLITE_ROW) {
-            const unsigned char* text = sqlite3_column_text(stmt, 0);
-            if(text != nullptr) {
-                table_name.push_back(reinterpret_cast<const char*>(text));
-            }
-        }
-        return table_name;
-    }
-    return {""};
-} // Сделать создание таблиц 09.10.26
-void sqlite_create_db(const char* db_name) {
-    // Подключение к БД (если файла test.db нет, он создастся)
-    int rc = sqlite3_open(db_name, &db);
-
-    if (rc != SQLITE_OK) {
-        std::cerr << "Ошибка подключения к БД: " << sqlite3_errmsg(db) << std::endl;
-        sqlite3_close(db);
-    }
-}
-vector<string> get_column_name(string table_names) {
-    std::vector<std::string> column_names;
-    sqlite3_stmt* stmt;
-    std::string query = "PRAGMA table_info(" + table_names + ");";
-    if(!table_names.empty() && db_size(db) > 0) {
-        if (sqlite3_prepare_v2(db, query.c_str(), -1, &stmt, nullptr) == SQLITE_OK) {
-        
-            // Цикл идет по каждой колонке таблицы сверху вниз
-            while (sqlite3_step(stmt) == SQLITE_ROW) {
-                // В результате PRAGMA table_info:
-                // индекс 1 — это всегда имя колонки (текст)
-                const unsigned char* col_name = sqlite3_column_text(stmt, 1);
-                if (col_name != nullptr) {
-                    // Превращаем в std::string и сохраняем в наш вектор
-                    column_names.push_back(reinterpret_cast<const char*>(col_name));
-                }
-            }
-        }
-        else {
-            std::cerr << "Ошибка при получении колонок: " << sqlite3_errmsg(db) << std::endl;
-        }
-        // Освобождаем память стейтмента
-    sqlite3_finalize(stmt);
-}
-    return column_names;
-}
-static void TextCenteredInColumn(const char* text) {
-    const float avail = ImGui::GetContentRegionAvail().x;
-    const float text_w = ImGui::CalcTextSize(text).x;
-    if (avail > text_w) {
-        ImGui::SetCursorPosX(ImGui::GetCursorPosX() + (avail - text_w) * 0.5f);
-    }
-    ImGui::TextUnformatted(text);
-}
-void create_w(std::string& c_n, std::vector<std::string>& data) {
-    if (data.empty()) {
-        if (ImGui::Begin("Nothing", &is_op)) {
-            ImGui::TextUnformatted("Nothing");
-        }
-        ImGui::End();
-        return;
-    }
-    const ImGuiTableFlags tflags =
-        ImGuiTableFlags_BordersInnerH |
-        ImGuiTableFlags_BordersOuter |
-        ImGuiTableFlags_RowBg |
-        ImGuiTableFlags_ScrollY;
-
-    ImGui::SetNextWindowSize(ImVec2(360, 400), ImGuiCond_FirstUseEver);
-    if (ImGui::Begin(c_n.c_str(), &is_op)) {
-
-        if (ImGui::BeginTable("##data_table", 1, ImGuiTableFlags_Borders | ImGuiTableFlags_RowBg | ImGuiTableFlags_ScrollY)) {
-            ImGui::TableSetupColumn(c_n.c_str());
-            ImGui::TableHeadersRow();
-            
-            ImGui::TableNextRow();
-            for(auto item : data) {
-                ImGui::TableSetColumnIndex(0);
-                TextCenteredInColumn(item.c_str());
-                ImGui::Separator();
-            }
-
-            ImGui::EndTable();
-        } // 22.12.26 - по сути сделал но хочется сделать чтобы оно вертикально выводилось(сделал за 20.12.26)
-    }
-    ImGui::End();
-}
-void db_output(ImGuiTableFlags flags, const std::vector<std::string>& table_names) {
-    if (table_names.empty()) {
-        return;
-    }
-
-    // 1. Собираем данные для всех колонок заранее, чтобы знать их размеры
-    std::vector<std::vector<std::string>> all_columns_data;
-    static vector<string> t_n = {};
-    static vector<string> data = {};
-    static string selectable_name = "";
-    size_t max_rows = 0;
-
-    for (const auto& table : table_names) {
-        std::vector<std::string> column = get_column_name(table);
-        if (column.size() > max_rows) {
-            max_rows = column.size();
-        }
-        all_columns_data.push_back(std::move(column));
-    }
-
-    // 2. Инициализируем таблицу в ImGui. 
-    // Количество колонок строго равно размеру table_names.size()
-    if (ImGui::BeginTable("db_output", static_cast<int>(table_names.size()), flags)) {
-        
-        // Настраиваем заголовки (названия таблиц)
-        for (const auto& table : table_names) {
-            ImGui::TableSetupColumn(table.c_str());
-        }
-        ImGui::TableHeadersRow();
-
-        // 3. Главный цикл по строкам (сверху вниз)
-        for (size_t row = 0; row < max_rows; ++row) {
-            ImGui::TableNextRow();
-
-            for (size_t col = 0; col < all_columns_data.size(); ++col) {
-                ImGui::TableSetColumnIndex(static_cast<int>(col));
-            
-                if (row < all_columns_data[col].size()) {
-                    const std::string& cell_text = all_columns_data[col][row];
-                
-                    ImGui::PushID(static_cast<int>(row * all_columns_data.size() + col));
-                    if (ImGui::Selectable(cell_text.c_str(), false)) {
-                        std::string sql = "SELECT \"" + escape_ident(all_columns_data[col][row]) +
-                  "\" FROM \"" + escape_ident(table_names[col]) + "\";";
-                        selectable_name = all_columns_data[col][row];
-                        data = db_execute(sql);
-                        is_op = !is_op;
-                    } // 12.12.26 - Сделать возможнсть выбирать и смотреть что внутри колонки
-                    ImGui::PopID();
-                } else {
-                    ImGui::TextUnformatted("");
-                }
-            }
-        }
-        if(is_op) create_w(selectable_name, data);
-        ImGui::EndTable();
-    } // Да, не без помощи иишки но сделал 26.10.26 - предложено. 29.10.26 - сделано
-}
 int main(int, char**)
 {   
     setvbuf(stdout, nullptr, _IONBF, 0);
@@ -396,12 +360,11 @@ int main(int, char**)
             Begin("Просмотр базы данных", nullptr);
                 // Определяем флаги (например, отображение сетки и чередующийся цвет строк)
             ImGuiTableFlags flags = ImGuiTableFlags_Borders | ImGuiTableFlags_RowBg;
-            if(db != nullptr) {
-                table_name = table_names();
+            if(data.is_open()) {
+                table_name = data.table_names();
                 
                 if(Button("Сбросить указатель на бд", ImVec2(220, 20))){
                     data.db_close();
-                    db = nullptr; 
                 } // SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'; сделать так же но с этой командой 07.10.26. 09.10.26 - Сделано! 
                 ImGui::SameLine();
                 // Объявляем переменную для хранения состояния чекбокса
@@ -409,17 +372,15 @@ int main(int, char**)
                 
                 // Отрисовка чекбокса
                 if (ImGui::Checkbox("Запросы в бд", &myCheckboxState));
-                send_execute(myCheckboxState);
+                data.send_execute(myCheckboxState);
                 // 13.10.26 разобраться почему не выводяться значения 17.10.26 - Разобрался
-                db_output(flags, table_name);
+                data.db_output(flags, table_name);
             }
-            if(db == nullptr) {
+            if(!data.is_open()) {
                 if (ImGui::InputText("Открыть/создать бд", message, IM_ARRAYSIZE(message), ImGuiInputTextFlags_EnterReturnsTrue))
                 {
                     // Этот блок выполнится ТОЛЬКО при нажатии на Enter
                     data.sqlite_create_db(message);
-                    std::cout << data.is_open();
-                    sqlite_create_db(message);
                     
                     // Опционально: очищаем буфер после отправки, чтобы поле снова стало пустым
                     message[0] = '\0';
@@ -448,7 +409,6 @@ int main(int, char**)
     CleanupDeviceD3D();
     ::DestroyWindow(hwnd);
     ::UnregisterClassW(wc.lpszClassName, wc.hInstance);
-    sqlite3_close(db);
     return 0;
 }
 
